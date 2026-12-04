@@ -24,7 +24,7 @@ from google.genai import types
 load_dotenv()
 
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-GENERATION_MODEL = "gemini-2.5-flash"
+GENERATION_MODEL = "gemini-3.5-flash-lite"
 
 SYSTEM_INSTRUCTION = (
     "You are a strict question-answering assistant. "
@@ -62,9 +62,9 @@ def init_gemini_client(api_key: Optional[str] = None) -> genai.Client:
 
 
 FALLBACK_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-1.5-flash",
-    "gemini-1.5-pro",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-flash-lite-latest",
     "gemini-flash-latest",
 ]
 
@@ -92,7 +92,7 @@ def generate_answer(
         gemini:             Authenticated GenAI client (lazily initialised if
                             omitted).
         model:              Gemini model to use for generation
-                            (default: "gemini-2.5-flash").
+                            (default: "gemini-3.5-flash-lite").
         temperature:        Sampling temperature (default: 0.0 for
                             deterministic output).
         system_instruction: System prompt that constrains the model behaviour.

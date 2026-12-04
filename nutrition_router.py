@@ -397,12 +397,16 @@ def analyze_food_image_bytes(image_bytes: bytes, mime_type: str = "image/jpeg", 
         if meal_hint:
             prompt += f"\nUser hint regarding this meal: '{meal_hint}'."
 
-        models_to_try = [
-            "gemini-2.5-flash",
-            "gemini-1.5-flash",
-            "gemini-1.5-pro",
-            "gemini-flash-latest",
-        ]
+        try:
+            from generate import FALLBACK_MODELS
+            models_to_try = list(FALLBACK_MODELS)
+        except ImportError:
+            models_to_try = [
+                "gemini-3.5-flash-lite",
+                "gemini-3.5-flash",
+                "gemini-flash-lite-latest",
+                "gemini-flash-latest",
+            ]
 
         for model_name in models_to_try:
             try:

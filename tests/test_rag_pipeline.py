@@ -17,16 +17,17 @@ from retrieve import retrieve
 
 class TestRagGeneration(unittest.TestCase):
     def test_fallback_models_are_valid_google_genai_tags(self):
-        """Ensure no deprecated or non-existent 3.x tags exist in fallback models."""
+        """Ensure fallback models use active Google GenAI model tags with gemini-3.5-flash-lite primary."""
         valid_models = {
-            "gemini-2.5-flash",
-            "gemini-1.5-flash",
-            "gemini-1.5-pro",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-flash-lite-latest",
             "gemini-flash-latest",
         }
+        self.assertEqual(GENERATION_MODEL, "gemini-3.5-flash-lite")
+        self.assertEqual(FALLBACK_MODELS[0], "gemini-3.5-flash-lite")
         for model in FALLBACK_MODELS:
             self.assertIn(model, valid_models)
-            self.assertFalse(model.startswith("gemini-3."))
 
     @patch("generate.init_gemini_client")
     def test_multi_turn_history_starts_with_user_turn(self, mock_init_client):
