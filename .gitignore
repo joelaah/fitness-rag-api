@@ -17,8 +17,12 @@ __pycache__/
 # Graphify output (regenerable)
 graphify-out/
 
-# Agents config (local only)
+# Agents config & lockfiles (local only)
 .agents/
+skills-lock.json
+
+# Scratch test fixtures
+micro_test_doc.txt
 
 # Study guides, interview preparation & personal recruiter notes
 MASTER_INTERVIEW_STUDY_GUIDE.md
