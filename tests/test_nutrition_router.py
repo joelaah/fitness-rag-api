@@ -145,6 +145,7 @@ class TestNutritionRateLimiter:
 # ---------------------------------------------------------------------------
 
 class TestNutritionEndpoints:
+    @patch("nutrition_router.GEMINI_API_KEY", "test-key")
     @patch("nutrition_router.genai.Client")
     def test_analyze_image_success(self, mock_client_cls):
         mock_instance = MagicMock()
