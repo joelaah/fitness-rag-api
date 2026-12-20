@@ -8,28 +8,8 @@ venv/
 __pycache__/
 *.py[cod]
 
-# Streamlit secrets (NEVER commit)
-.streamlit/secrets.toml
-
-# Streamlit cache
-.streamlit/cache/
-
-# Generated graph cache
-graphify-out/
-
-# Local tooling & lockfiles
-.agents/
-skills-lock.json
-
-# Local demo app files
+# Local caches & secrets
 .streamlit/
-app.py
-
-# Scratch test fixtures
-micro_test_doc.txt
-
-# Study guides, interview preparation & personal recruiter notes
-MASTER_INTERVIEW_STUDY_GUIDE.md
-INTERVIEW_PREP_RAG_ARCHITECTURE.md
-*interview*
-*INTERVIEW*
+.pytest_cache/
+.DS_Store
+*.log

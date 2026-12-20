@@ -17,11 +17,9 @@ app.py
 test_*.py
 micro_test_doc.txt
 
-# Documentation & knowledge graph
+# Documentation & hidden local folders
 *.md
-graphify-out
-.agents
-skills-lock.json
+.*
 
 # Fitness knowledge source docs (already ingested into Qdrant)
 fitness_knowledge
