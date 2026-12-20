@@ -54,7 +54,7 @@ The API exposes a production-ready, idempotent payment router (`payment_router.p
 | `GET` | `/payments/history` | Multi-tenant transaction history | Strictly isolated to authenticated user/trainer via Supabase JWT |
 
 - **Idempotent Order Creation (Single-Instance + DB Constraint)**: Duplicate requests with matching `idempotency_key` replay the stored order via an in-memory lock manager backed by Postgres `UNIQUE (idempotency_key)` (`23505`) handling without calling the gateway again.
-- **Automated Test Coverage**: **108/108** unit tests passing in `tests/` (`test_fitness_math.py`: 35, `test_fitness_math_edge_cases.py`: 25, `test_math_guardrails.py`: 15, `test_nutrition_router.py`: 14, `test_rag_pipeline.py`: 6, `test_schema_drift_and_fallback.py`: 13) using mocked external clients; `scripts/test_pipeline_verification.py` targets a live local `:8000` server. In the frontend repo (`fitness_app`), **677/677** Dart tests and **200/200** Python CI tests pass.
+- **Automated Test Coverage**: **108/108** unit tests passing in `tests/` (`test_fitness_math.py`: 35, `test_fitness_math_edge_cases.py`: 25, `test_math_guardrails.py`: 15, `test_nutrition_router.py`: 14, `test_rag_pipeline.py`: 6, `test_schema_drift_and_fallback.py`: 13) using mocked external clients; `scripts/test_pipeline_verification.py` targets a live local `:8000` server. In the frontend repo (`fitness_app`), **677/677** Dart tests and **199 passed (1 skipped)** Python CI tests pass.
 
 ## 🛠️ Local Setup
 
@@ -65,7 +65,7 @@ cd fitness-rag-api
 
 # 2. Setup virtual environment
 python -m venv venv
-venv\Scripts\activate
+source venv/bin/activate  # Windows: venv\Scripts\activate
 
 # 3. Install requirements
 pip install -r requirements.txt
