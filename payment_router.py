@@ -133,13 +133,20 @@ def get_supabase_admin() -> Optional[Any]:
 # ---------------------------------------------------------------------------
 # Caller Authentication Dependency
 # ---------------------------------------------------------------------------
+def _is_dev_auth_enabled() -> bool:
+    """Only allow local/test bypass tokens outside production."""
+    if os.getenv("RENDER") or os.getenv("APP_ENV", "").strip().lower() == "production":
+        return False
+    if os.getenv("ALLOW_DEV_TOKENS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    return os.getenv("APP_ENV", "").strip().lower() in ("test", "testing", "dev", "development", "local")
+
+
 def resolve_caller_id(authorization: Optional[str] = Header(None)) -> str:
     """
     Extracts and validates the authenticated user ID from Bearer token.
-    Supports:
-    1. Standard Supabase JWTs via GoTrue auth.
-    2. Local development tokens ('test-token', 'dev-user-*').
-    3. Direct UUID tokens from test harnesses.
+    In production (RENDER / APP_ENV=production), only verified Supabase JWTs are accepted.
+    Dev/test tokens require ALLOW_DEV_TOKENS=true or APP_ENV in (test, dev, development, local).
     """
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
@@ -154,20 +161,19 @@ def resolve_caller_id(authorization: Optional[str] = Header(None)) -> str:
             detail="Invalid token",
         )
 
-    # 1. Dev & test bypass tokens
-    if token == "test-token":
-        return "00000000-0000-0000-0000-000000000001"
-    if token.startswith("dev-user-"):
-        return token.replace("dev-user-", "")
+    # 1. Dev & test bypass tokens (strictly disabled in production)
+    if _is_dev_auth_enabled():
+        if token == "test-token":
+            return "00000000-0000-0000-0000-000000000001"
+        if token.startswith("dev-user-"):
+            return token.replace("dev-user-", "")
+        try:
+            val_uuid = uuid.UUID(token)
+            return str(val_uuid)
+        except ValueError:
+            pass
 
-    # 2. Direct UUID string from integration fixtures
-    try:
-        val_uuid = uuid.UUID(token)
-        return str(val_uuid)
-    except ValueError:
-        pass
-
-    # 3. Supabase Auth token validation
+    # 2. Supabase Auth token validation (fail closed)
     sb = get_supabase_admin()
     if sb:
         try:
@@ -181,9 +187,16 @@ def resolve_caller_id(authorization: Optional[str] = Header(None)) -> str:
         except HTTPException:
             raise
         except Exception as e:
-            log.debug("Supabase token validation notice: %s", e)
+            log.warning("Supabase token validation error: %s", e)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication failed",
+            )
 
-    return token
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication provider unavailable or invalid token",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -875,7 +888,10 @@ def create_payment_order(
 
 
 @router.post("/verify")
-def verify_payment_signature(body: Dict[str, Any]) -> Dict[str, Any]:
+def verify_payment_signature(
+    body: Dict[str, Any],
+    user_id: str = Depends(resolve_caller_id),
+) -> Dict[str, Any]:
     """
     POST /payments/verify
     Validates HMAC-SHA256 signature and transitions transaction status to 'captured'

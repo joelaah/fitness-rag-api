@@ -14,12 +14,16 @@ __pycache__/
 # Streamlit cache
 .streamlit/cache/
 
-# Graphify output (regenerable)
+# Generated graph cache
 graphify-out/
 
-# Agents config & lockfiles (local only)
+# Local tooling & lockfiles
 .agents/
 skills-lock.json
+
+# Local demo app files
+.streamlit/
+app.py
 
 # Scratch test fixtures
 micro_test_doc.txt

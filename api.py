@@ -513,6 +513,15 @@ def get_supabase_admin() -> Optional[supabase.Client]:
     return None
 
 
+def _is_dev_auth_enabled() -> bool:
+    """Only allow local/test bypass tokens outside production."""
+    if os.getenv("RENDER") or os.getenv("APP_ENV", "").strip().lower() == "production":
+        return False
+    if os.getenv("ALLOW_DEV_TOKENS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    return os.getenv("APP_ENV", "").strip().lower() in ("test", "testing", "dev", "development", "local")
+
+
 def get_current_user_id(authorization: Optional[str] = Header(None)) -> str:
     """
     STRICT AUTHENTICATION:
@@ -520,16 +529,15 @@ def get_current_user_id(authorization: Optional[str] = Header(None)) -> str:
     It NEVER trusts a raw user_id supplied by the client.
     """
     if not authorization:
-        # If Supabase credentials are configured on server, token is strictly required
-        if SUPABASE_URL and (SUPABASE_SERVICE_ROLE_KEY or SUPABASE_ANON_KEY):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Missing Authorization header with Bearer token",
-            )
-        # Development fallback only when Supabase is not yet provisioned
-        user_id = "00000000-0000-0000-0000-000000000001"
-        log.info("[API] authenticated user: %s (dev-fallback)", user_id)
-        return user_id
+        # Development fallback only when explicitly enabled outside production
+        if _is_dev_auth_enabled() and not (SUPABASE_URL and (SUPABASE_SERVICE_ROLE_KEY or SUPABASE_ANON_KEY)):
+            user_id = "00000000-0000-0000-0000-000000000001"
+            log.info("[API] authenticated user: %s (dev-fallback)", user_id)
+            return user_id
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing Authorization header with Bearer token",
+        )
 
     token = authorization.replace("Bearer ", "").strip()
     if not token:
@@ -538,8 +546,8 @@ def get_current_user_id(authorization: Optional[str] = Header(None)) -> str:
             detail="Invalid Bearer token format",
         )
 
-    # 1. Local dev and automated test tokens (for offline development and test suite)
-    if token == "test-token" or token.startswith("dev-user-"):
+    # 1. Local dev and automated test tokens (disabled in production)
+    if _is_dev_auth_enabled() and (token == "test-token" or token.startswith("dev-user-")):
         user_id = token.replace("dev-user-", "") if token.startswith("dev-user-") else "00000000-0000-0000-0000-000000000001"
         log.info("[API] authenticated user: %s (local dev token)", user_id)
         return user_id
@@ -566,9 +574,11 @@ def get_current_user_id(authorization: Optional[str] = Header(None)) -> str:
                 detail=f"Authentication failed: {e}",
             )
 
-    # If neither Supabase nor dev token matches
-    log.info("[API] authenticated user: %s", token[:8] + "...")
-    return token
+    # Fail closed if Supabase auth is unavailable and dev bypass is disabled
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication provider unavailable or invalid token",
+    )
 
 
 def get_client_identifier(request: Request, user_id: Optional[str] = None) -> str:
