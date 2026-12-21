@@ -1,21 +1,14 @@
-# ⚡ PulseFit RAG API – Production Intelligence Engine
+# fitness-rag-api
 
-[![Live Web App](https://img.shields.io/badge/Live_Web_App-PulseFit_AI-0284c7?style=for-the-badge&logo=googlechrome&logoColor=white)](https://joelaah.github.io/fitness_app/)
-[![Frontend Repo](https://img.shields.io/badge/Frontend-Flutter_Web_%26_Mobile-02569B?style=for-the-badge&logo=flutter&logoColor=white)](https://github.com/joelaah/fitness_app)
-[![FastAPI](https://img.shields.io/badge/FastAPI-Production_Ready-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![Qdrant Cloud](https://img.shields.io/badge/Qdrant-Vector_Database-DC2626?style=for-the-badge&logo=qdrant&logoColor=white)](https://qdrant.tech)
-[![Cohere](https://img.shields.io/badge/Cohere-Cross--Encoder_Rerank-3949AB?style=for-the-badge)](https://cohere.com)
-[![Render](https://img.shields.io/badge/Deployment-Render_Cloud-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://fitness-rag-api.onrender.com)
+Two-stage Retrieval-Augmented Generation (RAG) and deterministic sports-math backend powering PulseFit AI. Built with FastAPI, Qdrant Cloud HNSW vector indexing, Google GenAI embeddings, and Cohere cross-encoder reranking.
 
-High-performance, two-stage Retrieval-Augmented Generation (RAG) backend powering **PulseFit AI**. Built with FastAPI, Qdrant Cloud HNSW vector indexing, Google GenAI embeddings, and Cohere Cross-Encoder reranking.
-
-- 🌐 **Live Web Application:** [https://joelaah.github.io/fitness_app/](https://joelaah.github.io/fitness_app/)
-- 📱 **Frontend Codebase:** [https://github.com/joelaah/fitness_app](https://github.com/joelaah/fitness_app)
-- 🚀 **Live API Endpoint:** `https://fitness-rag-api.onrender.com`
+- Web client: [https://joelaah.github.io/fitness_app/](https://joelaah.github.io/fitness_app/)
+- Frontend repository: [https://github.com/joelaah/fitness_app](https://github.com/joelaah/fitness_app)
+- API endpoint: `https://fitness-rag-api.onrender.com`
 
 ---
 
-## 🏛️ Pipeline Architecture
+## Pipeline Architecture
 
 1. **Vector Database**: Qdrant Cloud AWS cluster, `documents` collection, Cosine Distance, 768-dim HNSW graph index.
 2. **Asymmetric Embedding**:
@@ -31,7 +24,7 @@ High-performance, two-stage Retrieval-Augmented Generation (RAG) backend powerin
 
 ---
 
-## 🛡️ Schema Drift & 4-Tier Fallback Architecture
+## Schema Drift & 4-Tier Fallback Architecture
 
 - **Embedding & Retrieval Fallback (`retrieve.py`, `ingest.py`)**: Uses `gemini-embedding-2` with `output_dimensionality=768` (`EMBEDDING_DIMS = 768`) to match Qdrant Cloud's cosine collection; Stage 1 fetches top-25 Qdrant cosine candidates and Stage 2 reranks with Cohere `rerank-v3.5` (`top_n=3`), falling back to the top 3 Qdrant cosine hits if Cohere fails.
 - **Tier 1 — Grammar-Constrained `response_schema`**: Calls `gemini-2.5-flash` (`temperature=0.2`) with `response_mime_type="application/json"` and `response_schema=LLMRecommendationOutput` (`generate.py`, `api.py`).
@@ -41,9 +34,9 @@ High-performance, two-stage Retrieval-Augmented Generation (RAG) backend powerin
 
 ---
 
-## 💳 Razorpay Split Payment & Idempotency Router (`/payments`)
+## Razorpay Split Payment & Idempotency Router (`/payments`)
 
-The API exposes a production-ready, idempotent payment router (`payment_router.py` mounted at `/payments`):
+The API exposes an idempotent payment router (`payment_router.py` mounted at `/payments`):
 
 | Method | Endpoint | Description | Security & Invariants |
 |---|---|---|---|
@@ -54,9 +47,9 @@ The API exposes a production-ready, idempotent payment router (`payment_router.p
 | `GET` | `/payments/history` | Multi-tenant transaction history | Strictly isolated to authenticated user/trainer via Supabase JWT |
 
 - **Idempotent Order Creation (Single-Instance + DB Constraint)**: Duplicate requests with matching `idempotency_key` replay the stored order via an in-memory lock manager backed by Postgres `UNIQUE (idempotency_key)` (`23505`) handling without calling the gateway again.
-- **Automated Test Coverage**: **108/108** unit tests passing in `tests/` (`test_fitness_math.py`: 35, `test_fitness_math_edge_cases.py`: 25, `test_math_guardrails.py`: 15, `test_nutrition_router.py`: 14, `test_rag_pipeline.py`: 6, `test_schema_drift_and_fallback.py`: 13) using mocked external clients; `scripts/test_pipeline_verification.py` targets a live local `:8000` server. In the frontend repo (`fitness_app`), **677/677** Dart tests and **199 passed (1 skipped)** Python CI tests pass.
+- **Automated Test Coverage**: **108/108** unit tests passing in `tests/` (verified locally: `108 passed, 6 warnings in 22.92s`; `test_fitness_math.py`: 35, `test_fitness_math_edge_cases.py`: 25, `test_math_guardrails.py`: 15, `test_nutrition_router.py`: 14, `test_rag_pipeline.py`: 6, `test_schema_drift_and_fallback.py`: 13) using mocked external clients; `scripts/test_pipeline_verification.py` targets a live local `:8000` server. In the frontend repo (`fitness_app`), **199 passed, 1 skipped** in GitHub Actions CI (`200` passed locally with `supabase_schema.sql`), and **677/677** Dart tests documented in `TEST_READY.md` across 59 files (`656` static `test()`/`testWidgets()` blocks).
 
-## 🛠️ Local Setup
+## Local Setup
 
 ```bash
 # 1. Clone repo
@@ -82,7 +75,7 @@ uvicorn api:app --reload --port 8000
 
 ---
 
-## 👨‍💻 Author
+## Author
 
 **Joel Lalruatkima**  
 - **GitHub:** [@joelaah](https://github.com/joelaah)  
