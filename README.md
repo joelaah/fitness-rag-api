@@ -1,82 +1,57 @@
 # fitness-rag-api
 
-Two-stage Retrieval-Augmented Generation (RAG) and deterministic sports-math backend powering PulseFit AI. Built with FastAPI, Qdrant Cloud HNSW vector indexing, Google GenAI embeddings, and Cohere cross-encoder reranking.
+[![Python CI](https://github.com/joelaah/fitness-rag-api/actions/workflows/ci.yml/badge.svg)](https://github.com/joelaah/fitness-rag-api/actions/workflows/ci.yml)
 
-- Web client: [https://joelaah.github.io/fitness_app/](https://joelaah.github.io/fitness_app/)
-- Frontend repository: [https://github.com/joelaah/fitness_app](https://github.com/joelaah/fitness_app)
-- API endpoint: `https://fitness-rag-api.onrender.com`
+FastAPI two-stage RAG backend with deterministic Python arithmetic guardrails, schema-drift fallbacks, nutrition analysis, and idempotent payment routes for PulseFit AI.
 
----
-
-## Pipeline Architecture
-
-1. **Vector Database**: Qdrant Cloud AWS cluster, `documents` collection, Cosine Distance, 768-dim HNSW graph index.
-2. **Asymmetric Embedding**:
-   - Ingestion: `task_type="RETRIEVAL_DOCUMENT"` with Google `gemini-embedding-2`.
-   - Querying: `task_type="RETRIEVAL_QUERY"` with Google `gemini-embedding-2`.
-3. **Chunking Strategy**: Semantic paragraph-aware chunking with 600-char target window and 60-char sliding overlap.
-4. **Two-Stage Retrieval & Reranking**:
-   - **Stage 1 (Recall)**: Top-25 candidates via Qdrant HNSW ANN search.
-   - **Stage 2 (Precision)**: Cohere Cross-Encoder (`rerank-v3.5`) cross-attention scoring selects the top 3 chunks (`RERANK_TOP_N=3`), falling back to the top 3 Qdrant hits if Cohere fails.
-5. **Deterministic Arithmetic Guardrails**:
-   - Tonnage volume, set/rep totals, 6-group muscle distribution, Shannon volume balance score, progressive overload, BMR/TDEE/1RM/MET metrics, and Atwater macro estimates are computed deterministically in Python (`fitness_math.py`, `api.py`, `nutrition_router.py`) prior to Gemini generation (`temperature=0.2`).
-6. **Structured Output**: Pydantic `RecommendationResponse` schema validation guaranteeing contract adherence (with schema-free fallback if structured output fails).
-
----
-
-## Schema Drift & 4-Tier Fallback Architecture
-
-- **Embedding & Retrieval Fallback (`retrieve.py`, `ingest.py`)**: Uses `gemini-embedding-2` with `output_dimensionality=768` (`EMBEDDING_DIMS = 768`) to match Qdrant Cloud's cosine collection; Stage 1 fetches top-25 Qdrant cosine candidates and Stage 2 reranks with Cohere `rerank-v3.5` (`top_n=3`), falling back to the top 3 Qdrant cosine hits if Cohere fails.
-- **Tier 1 — Grammar-Constrained `response_schema`**: Calls `gemini-2.5-flash` (`temperature=0.2`) with `response_mime_type="application/json"` and `response_schema=LLMRecommendationOutput` (`generate.py`, `api.py`).
-- **Tier 2 — Schema-Free Retry & Model Cascade**: On `response_schema` failure, strips `response_schema` and retries JSON generation, cascading through `FALLBACK_MODELS` (`gemini-2.5-flash`, `gemini-1.5-flash`, `gemini-1.5-pro`, `gemini-flash-latest`) with `_clean_json_output` unwrapping.
-- **Tier 3 — `AliasChoices` & Null Coercion**: Pydantic v2 models (`SingleRecommendation`, `NextWorkout`, `LLMRecommendationOutput`, `RecommendationResponse`) absorb schema drift via `AliasChoices` (e.g., `suggestions`, `routine`, `movements`) and `@field_validator(..., mode="before")` null coercion; corrupted cached rows trigger regeneration.
-- **Tier 4 — Deterministic Fallback**: If all LLM retries fail, `_build_fallback_recommendations(stats)` returns a schema-valid HTTP 200 payload grounded in `recently_untrained_muscle_groups` (`pipeline_source="fallback"`).
-
----
-
-## Razorpay Split Payment & Idempotency Router (`/payments`)
-
-The API exposes an idempotent payment router (`payment_router.py` mounted at `/payments`):
-
-| Method | Endpoint | Description | Security & Invariants |
-|---|---|---|---|
-| `GET` | `/payments/config` | Returns active public config | Exposes `razorpay_key_id`, currency (`INR`), platform fee % |
-| `POST` | `/payments/create-order` | Creates idempotent Razorpay split order | Single-instance in-memory lock + Postgres `23505` handler, AES-256-GCM metadata encryption at rest |
-| `POST` | `/payments/verify` | Verifies client checkout signature | Constant-time `hmac.compare_digest` checking, transitions state to `captured` |
-| `POST` | `/payments/webhook` | Receives Razorpay webhook events | Validates `X-Razorpay-Signature` against webhook secret, processes captures & refunds |
-| `GET` | `/payments/history` | Multi-tenant transaction history | Strictly isolated to authenticated user/trainer via Supabase JWT |
-
-- **Idempotent Order Creation (Single-Instance + DB Constraint)**: Duplicate requests with matching `idempotency_key` replay the stored order via an in-memory lock manager backed by Postgres `UNIQUE (idempotency_key)` (`23505`) handling without calling the gateway again.
-- **Automated Test Coverage**: **108/108** unit tests passing in `tests/` (verified locally: `108 passed, 6 warnings in 22.92s`; `test_fitness_math.py`: 35, `test_fitness_math_edge_cases.py`: 25, `test_math_guardrails.py`: 15, `test_nutrition_router.py`: 14, `test_rag_pipeline.py`: 6, `test_schema_drift_and_fallback.py`: 13) using mocked external clients; `scripts/test_pipeline_verification.py` targets a live local `:8000` server. In the frontend repo (`fitness_app`), **199 passed, 1 skipped** in GitHub Actions CI (`200` passed locally with `supabase_schema.sql`), and **677/677** Dart tests documented in `TEST_READY.md` across 59 files (`656` static `test()`/`testWidgets()` blocks).
-
-## Local Setup
+## Quickstart
 
 ```bash
-# 1. Clone repo
-git clone https://github.com/joelaah/fitness-rag-api.git
-cd fitness-rag-api
-
-# 2. Setup virtual environment
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-
-# 3. Install requirements
-pip install -r requirements.txt
-
-# 4. Configure environment (.env)
-GEMINI_API_KEY=your_gemini_key
-QDRANT_URL=your_qdrant_url
-QDRANT_API_KEY=your_qdrant_key
-COHERE_API_KEY=your_cohere_key
-
-# 5. Run server
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env   # set GEMINI_API_KEY, QDRANT_URL, QDRANT_API_KEY (plus COHERE_API_KEY if used)
 uvicorn api:app --reload --port 8000
+pytest -q
 ```
 
----
+Verified locally: `108 passed, 6 warnings in 22.92s` (external GenAI, Qdrant, Cohere, and Supabase clients mocked).
 
-## Author
+## Reliability & Guardrails
 
-**Joel Lalruatkima**  
-- **GitHub:** [@joelaah](https://github.com/joelaah)  
-- **Email:** [joelapachuau64@gmail.com](mailto:joelapachuau64@gmail.com)
+- **Pre-LLM deterministic math (`fitness_math.py`, `api.py`, `nutrition_router.py`):** Tonnage, set/rep totals, 6-group muscle distribution, Shannon balance score, BMR/TDEE/1RM/MET metrics, and Atwater macro energy (`calculate_atwater_energy`) are computed in Python before generation (`temperature=0.2`).
+- **Two-stage retrieval with rerank fallback (`retrieve.py`):** Locks `EMBEDDING_MODEL = "gemini-embedding-2"` at `EMBEDDING_DIMS = 768`, retrieves `RETRIEVAL_TOP_K = 25` Qdrant cosine hits, reranks with Cohere `rerank-v3.5` to `RERANK_TOP_N = 3`, and falls back to the top 3 Qdrant hits if Cohere fails.
+- **Grammar-constrained JSON & model cascade (`generate.py`, `api.py`):** Requests `response_mime_type="application/json"` with `response_schema=LLMRecommendationOutput`; on failure, retries schema-free across `FALLBACK_MODELS` with JSON unwrapping.
+- **Tolerant schema-drift parsing (`api.py`):** Pydantic v2 models use `AliasChoices` and `@field_validator(..., mode="before")` null coercion to absorb field-name drift; corrupted cached rows trigger regeneration, and `_build_fallback_recommendations(stats)` returns a schema-valid HTTP 200 payload if all LLM retries fail.
+- **Rate limits & payload caps (`api.py`):** In-memory `SlidingWindowRateLimiter` returns HTTP 429 with `Retry-After` (`/chat`: `20/min`, `/recommend`: `10/min`, global IP: `60/min`); request bodies over `512 KB` (`15 MB` on `/nutrition/*`) return HTTP 413.
+- **Payment idempotency & auth (`payment_router.py`):** `POST /payments/create-order` serializes retries with `IdempotencyLockManager` plus Postgres `UNIQUE (idempotency_key)` (`23505`). `POST /payments/verify` enforces `Depends(resolve_caller_id)` and constant-time `hmac.compare_digest`.
+
+## Endpoints
+
+Verified active routes from `api.py`, `nutrition_router.py`, and `payment_router.py`:
+
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/` | Service metadata |
+| `GET` | `/health` | Health check |
+| `POST` | `/recommend` | Two-stage RAG workout recommendation (`RecommendationResponse`) |
+| `POST` | `/chat` | Grounded coaching chat (`ChatResponse`) |
+| `POST` | `/nutrition/analyze-image` | Meal image macro analysis (`NutritionAnalysisResponse`) |
+| `POST` | `/nutrition/log` | Persist meal log |
+| `GET` | `/nutrition/today` | Daily macro summary (`NutritionDailySummary`) |
+| `GET` | `/payments/config` | Public payment config (key ID, currency, fee %) |
+| `POST` | `/payments/create-order` | Idempotent split-order creation |
+| `POST` | `/payments/verify` | Auth-guarded HMAC signature verification (`Depends(resolve_caller_id)`) |
+| `POST` | `/payments/webhook` | Webhook event handler (`X-Razorpay-Signature`) |
+| `GET` | `/payments/history` | Scoped transaction history |
+
+## Known Limitations
+
+- **Single-worker in-memory limits and locks:** `SlidingWindowRateLimiter` and `IdempotencyLockManager` live in process memory and assume a single `uvicorn` worker; horizontal scaling requires Redis or Postgres-backed coordination.
+- **Offline dev secret defaults in `payment_router.py`:** Defaults `rzp_test_*`, `whsec_test_*`, and a static fallback metadata encryption key exist for local/offline tests; production deployments must override them via environment variables.
+- **Incomplete `.env.example`:** `.env.example` lists only `GEMINI_API_KEY`, `QDRANT_URL`, and `QDRANT_API_KEY`; optional integrations (`COHERE_API_KEY`, `SUPABASE_*`, `RAZORPAY_*`) must be added manually.
+- **Live script requires running server:** `scripts/test_pipeline_verification.py` hits a live local `:8000` server and is separate from the mocked `pytest` suite.
+
+## Verification
+
+- **Executed local pytest (`pytest -q`):** `108 passed, 6 warnings in 22.92s` (`test_fitness_math.py`: 35, `test_fitness_math_edge_cases.py`: 25, `test_math_guardrails.py`: 15, `test_nutrition_router.py`: 14, `test_rag_pipeline.py`: 6, `test_schema_drift_and_fallback.py`: 13).
+- **CI workflow:** `.github/workflows/ci.yml` (`Python CI`) runs on push to `main`.
+- **Companion client:** [joelaah/fitness_app](https://github.com/joelaah/fitness_app) · Live web app: [joelaah.github.io/fitness_app](https://joelaah.github.io/fitness_app/).
