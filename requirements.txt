@@ -4,9 +4,6 @@ google-genai>=0.1.1
 # Vector Database for multimodal embeddings & retrieval
 qdrant-client>=1.11.0
 
-# Frontend UI framework
-streamlit>=1.38.0
-
 # Environment variable management
 python-dotenv>=1.0.1
 

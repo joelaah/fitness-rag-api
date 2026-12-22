@@ -93,7 +93,9 @@ def embed_text_with_retry(
                     output_dimensionality=EMBEDDING_DIMS,
                 ),
             )
-            return response.embeddings[0].values
+            if not response.embeddings or response.embeddings[0].values is None:
+                raise RuntimeError("Gemini embed_content returned empty embeddings.")
+            return list(response.embeddings[0].values)
         except ClientError as e:
             if "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e):
                 wait_time = 15 * attempt

@@ -92,6 +92,28 @@ DEFAULT_WEBHOOK_SECRET = "whsec_test_secret_11223344"
 # Deterministic 32-byte default key for local/offline testing
 DEFAULT_METADATA_ENCRYPTION_KEY = hashlib.sha256(b"PulseFit-Payment-Default-Dev-Key-2026").digest()
 
+
+def _is_dev_payment_fallback_allowed() -> bool:
+    """Allow mock/dev payment secrets only in explicit local/test mode."""
+    env_val = (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "").strip().lower()
+    if env_val == "production":
+        return False
+    if env_val in {"dev", "development", "local", "test", "testing"}:
+        return True
+    if os.getenv("RENDER"):
+        return False
+    return bool(os.getenv("PYTEST_CURRENT_TEST"))
+
+
+def _resolve_payment_secret(env_var: str, dev_default: str) -> str:
+    """Return configured payment secret or fail closed outside local/test mode."""
+    val = os.getenv(env_var, "").strip()
+    if val:
+        return val
+    if _is_dev_payment_fallback_allowed():
+        return dev_default
+    raise RuntimeError(f"{env_var} must be set when running outside explicit dev/test mode.")
+
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
@@ -277,7 +299,11 @@ def get_payment_encryption_key() -> bytes:
 
     raw_val = os.getenv("PAYMENT_METADATA_ENCRYPTION_KEY", "").strip()
     if not raw_val:
-        return DEFAULT_METADATA_ENCRYPTION_KEY
+        if _is_dev_payment_fallback_allowed():
+            return DEFAULT_METADATA_ENCRYPTION_KEY
+        raise RuntimeError(
+            "PAYMENT_METADATA_ENCRYPTION_KEY must be set when running outside explicit dev/test mode."
+        )
 
     # 1. Base64 32 bytes
     try:
@@ -412,8 +438,8 @@ def create_razorpay_split_order(
     Creates a Razorpay order with Route transfers, or returns a sandbox mock fallback.
     Returns: (order_id, raw_order_response)
     """
-    key_id = os.getenv("RAZORPAY_KEY_ID", DEFAULT_RAZORPAY_KEY_ID)
-    key_secret = os.getenv("RAZORPAY_KEY_SECRET", DEFAULT_RAZORPAY_KEY_SECRET)
+    key_id = _resolve_payment_secret("RAZORPAY_KEY_ID", DEFAULT_RAZORPAY_KEY_ID)
+    key_secret = _resolve_payment_secret("RAZORPAY_KEY_SECRET", DEFAULT_RAZORPAY_KEY_SECRET)
     amount_paise = to_paise(amount)
     trainer_paise = to_paise(trainer_amount)
 
@@ -480,7 +506,7 @@ def create_razorpay_split_order(
 def compute_payment_signature(order_id: str, payment_id: str, secret: Optional[str] = None) -> str:
     """Computes HMAC-SHA256 signature for client checkout verification."""
     if secret is None:
-        secret = os.getenv("RAZORPAY_KEY_SECRET", DEFAULT_RAZORPAY_KEY_SECRET)
+        secret = _resolve_payment_secret("RAZORPAY_KEY_SECRET", DEFAULT_RAZORPAY_KEY_SECRET)
     message = f"{order_id}|{payment_id}".encode()
     return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
@@ -488,7 +514,7 @@ def compute_payment_signature(order_id: str, payment_id: str, secret: Optional[s
 def compute_webhook_signature(body: bytes, secret: Optional[str] = None) -> str:
     """Computes HMAC-SHA256 signature for server webhook payloads."""
     if secret is None:
-        secret = os.getenv("RAZORPAY_WEBHOOK_SECRET", DEFAULT_WEBHOOK_SECRET)
+        secret = _resolve_payment_secret("RAZORPAY_WEBHOOK_SECRET", DEFAULT_WEBHOOK_SECRET)
     return hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
 
@@ -767,7 +793,7 @@ def get_payment_config() -> Dict[str, Any]:
     """
     fee_pct = get_platform_fee_percent()
     currency = os.getenv("PAYMENT_CURRENCY", DEFAULT_CURRENCY)
-    key_id = os.getenv("RAZORPAY_KEY_ID", DEFAULT_RAZORPAY_KEY_ID)
+    key_id = _resolve_payment_secret("RAZORPAY_KEY_ID", DEFAULT_RAZORPAY_KEY_ID)
     return {
         "platform_fee_percentage": fee_pct,
         "currency": currency,

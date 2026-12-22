@@ -976,7 +976,7 @@ def get_qdrant_client():
     return _qdrant_client
 
 
-@app.get("/health", tags=["System"])
+@app.api_route("/health", methods=["GET", "HEAD"], tags=["System"])
 def health_check():
     """Health check endpoint to verify API and connected components (pings Qdrant to prevent cloud suspension)."""
     global _qdrant_client

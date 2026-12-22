@@ -13,7 +13,7 @@ uvicorn api:app --reload --port 8000
 pytest -q
 ```
 
-Verified locally: `108 passed, 6 warnings in 22.92s` (external GenAI, Qdrant, Cohere, and Supabase clients mocked).
+Verified in CI (`Python CI`): `112 passed` (external GenAI, Qdrant, Cohere, and Supabase clients mocked).
 
 ## Reliability & Guardrails
 
@@ -46,12 +46,12 @@ Verified active routes from `api.py`, `nutrition_router.py`, and `payment_router
 ## Known Limitations
 
 - **Single-worker in-memory limits and locks:** `SlidingWindowRateLimiter` and `IdempotencyLockManager` live in process memory and assume a single `uvicorn` worker; horizontal scaling requires Redis or Postgres-backed coordination.
-- **Offline dev secret defaults in `payment_router.py`:** Defaults `rzp_test_*`, `whsec_test_*`, and a static fallback metadata encryption key exist for local/offline tests; production deployments must override them via environment variables.
+- **Offline dev secret defaults in `payment_router.py`:** Mock defaults (`rzp_test_*`, `whsec_test_*`, and the static dev metadata encryption key) are gated to explicit local/test mode (`ENVIRONMENT` / `APP_ENV` in `dev`, `development`, `local`, `test`, `testing`, or `PYTEST_CURRENT_TEST` without production/Render flags) and fail closed with `RuntimeError` when unset in production.
 - **Incomplete `.env.example`:** `.env.example` lists only `GEMINI_API_KEY`, `QDRANT_URL`, and `QDRANT_API_KEY`; optional integrations (`COHERE_API_KEY`, `SUPABASE_*`, `RAZORPAY_*`) must be added manually.
 - **Live script requires running server:** `scripts/test_pipeline_verification.py` hits a live local `:8000` server and is separate from the mocked `pytest` suite.
 
 ## Verification
 
-- **Executed local pytest (`pytest -q`):** `108 passed, 6 warnings in 22.92s` (`test_fitness_math.py`: 35, `test_fitness_math_edge_cases.py`: 25, `test_math_guardrails.py`: 15, `test_nutrition_router.py`: 14, `test_rag_pipeline.py`: 6, `test_schema_drift_and_fallback.py`: 13).
+- **Executed pytest (`pytest tests/`):** `112 passed` (`test_fitness_math.py`: 35, `test_fitness_math_edge_cases.py`: 25, `test_math_guardrails.py`: 15, `test_nutrition_router.py`: 14, `test_rag_pipeline.py`: 8, `test_schema_drift_and_fallback.py`: 13, `test_payment_secrets_fail_closed.py`: 2).
 - **CI workflow:** `.github/workflows/ci.yml` (`Python CI`) runs on push to `main`.
 - **Companion client:** [joelaah/fitness_app](https://github.com/joelaah/fitness_app) · Live web app: [joelaah.github.io/fitness_app](https://joelaah.github.io/fitness_app/).
