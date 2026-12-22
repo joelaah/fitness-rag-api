@@ -8,7 +8,6 @@ Day 1 Test Batch — PulseFit Backend Deterministic Fitness Math & Atwater Guard
 - `nutrition_router.py` (`calculate_atwater_energy` and `apply_atwater_guardrails`).
 """
 
-import math
 from datetime import datetime, timedelta
 
 import pytest
@@ -253,11 +252,6 @@ class TestConsistencyAndMuscleFrequency:
     def test_analyze_muscle_frequency_all_tiers_and_short_window_clamp(self):
         now = datetime(2026, 10, 24)
         # 28 days = 4 weeks
-        sessions = (
-            [(now - timedelta(days=i), ["chest", "Chest"]) for i in range(4)]  # 4 unique sessions -> 1.0/wk (undertrained)
-            + [(now - timedelta(days=i), ["Back"]) for i in range(6)]          # 6/4 = 1.5/wk (optimal)
-            + [(now - timedelta(days=i), ["Legs"]) for i in range(13)]         # 13/4 = 3.2/wk (overreaching)
-        )
         # Note: ["chest", "Chest"] has distinct case strings so set() yields 2 entries before lowering.
         # Verify single-case deduplication explicitly on Back/Shoulders instead, and case normalization on Core.
         clean_sessions = (

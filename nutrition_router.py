@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
 from PIL import Image
 

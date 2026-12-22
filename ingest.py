@@ -35,7 +35,6 @@ from qdrant_client.models import (
     PointStruct,
     VectorParams,
 )
-from retrieve import retrieve
 
 # ---------------------------------------------------------------------------
 # Configuration

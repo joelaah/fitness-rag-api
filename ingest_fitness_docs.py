@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import glob
 import logging
-import os
 import time
 import uuid
 from pathlib import Path
@@ -19,7 +18,6 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from google.genai.errors import ClientError
-from qdrant_client import QdrantClient
 from qdrant_client.models import PointStruct
 
 from ingest import (

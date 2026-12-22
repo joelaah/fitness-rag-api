@@ -27,10 +27,10 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, AliasChoices, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, Field, AliasChoices, ConfigDict, field_validator
 import supabase
 
 # Import existing RAG functions WITHOUT MODIFICATION
@@ -1230,7 +1230,6 @@ def get_recommendations(
     )
 
     log.info("[RAG] generation started")
-    pipeline_source = "rag"
     now_iso = datetime.now(timezone.utc).isoformat()
     summary_data = {
         "sessions_analyzed": stats["sessions_analyzed"],
@@ -1271,7 +1270,6 @@ def get_recommendations(
         response_data = validated_response.model_dump()
     except Exception as e:
         log.error("Failed to generate or validate recommendation JSON from RAG pipeline: %s", e)
-        pipeline_source = "fallback"
         fallback_data = _build_fallback_recommendations(stats)
         candidate_fallback = {
             "summary": summary_data,

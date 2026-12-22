@@ -204,7 +204,7 @@ def progressive_overload(current_volume: float, previous_volume: float) -> Overl
     rounded = _r1(delta)
 
     if rounded >= 5.0:
-        label = f"+{abs(rounded)}% 🔥 PR"
+        label = f"+{abs(rounded)}% PR"
     elif rounded > 0:
         label = f"+{abs(rounded)}%"
     elif rounded == 0:
@@ -416,7 +416,7 @@ def workout_intensity(total_volume_kg: float, duration_seconds: int) -> Intensit
         return IntensityResult(vli, IntensityLevel.MODERATE, "Moderate")
     if vli < 300:
         return IntensityResult(vli, IntensityLevel.HARD, "Hard")
-    return IntensityResult(vli, IntensityLevel.BRUTAL, "Brutal 🔥")
+    return IntensityResult(vli, IntensityLevel.BRUTAL, "Brutal")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

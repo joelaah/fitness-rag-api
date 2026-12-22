@@ -31,15 +31,13 @@ import hmac
 import json
 import logging
 import os
-import re
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
 # Load environment configuration
 load_dotenv()

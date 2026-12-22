@@ -1,11 +1,9 @@
 """Tests for PulseFit Fitness Mathematics Engine (Python)."""
 
-import math
 from datetime import datetime, timedelta
 
 from fitness_math import (
     ActivityLevel,
-    CalorieBurnResult,
     FitnessGoal,
     Sex,
     adaptive_rest_from_intensity,

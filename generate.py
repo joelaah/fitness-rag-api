@@ -115,7 +115,7 @@ def generate_answer(
         f"Question: {query}"
     )
 
-    contents: list[types.Content] | str = user_prompt
+    contents: Any = user_prompt
     if history:
         raw_turns: list[tuple[str, str]] = []
         for msg in history:

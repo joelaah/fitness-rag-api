@@ -217,6 +217,8 @@ def retrieve(
             output_dimensionality=EMBEDDING_DIMS,
         ),
     )
+    if not embed_response.embeddings:
+        raise ValueError("Embedding response returned no vectors.")
     query_vector = embed_response.embeddings[0].values
 
     # 2. Build optional category filter

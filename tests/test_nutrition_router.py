@@ -12,19 +12,15 @@ Tests:
 
 import io
 import json
-import time
 from unittest.mock import patch, MagicMock
 from fastapi.testclient import TestClient
 from PIL import Image
-import pytest
 
 from api import app
 from nutrition_router import (
     calculate_atwater_energy,
     apply_atwater_guardrails,
     NutritionRateLimiter,
-    FoodItem,
-    NutritionAnalysisResponse,
 )
 
 client = TestClient(app)
