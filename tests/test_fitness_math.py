@@ -8,6 +8,7 @@ from fitness_math import (
     Sex,
     adaptive_rest_from_intensity,
     adaptive_rest_from_reps,
+    analyze_muscle_frequency,
     auto_macros,
     body_composition,
     brzycki_1rm,
@@ -20,11 +21,9 @@ from fitness_math import (
     estimate_workout_burn,
     navy_body_fat,
     progressive_overload,
-    analyze_muscle_frequency,
     volume_balance_score,
     workout_intensity,
 )
-
 
 # ─── 1. BMR / TDEE ──────────────────────────────────────────────────────
 

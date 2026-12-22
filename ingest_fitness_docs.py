@@ -142,7 +142,7 @@ def ingest_all_fitness_docs() -> None:
         log.info("Embedding %s (%d chunks)...", doc_name, len(chunks))
         doc_points: list[PointStruct] = []
 
-        for idx, text_chunk in enumerate(chunks, 1):
+        for _idx, text_chunk in enumerate(chunks, 1):
             vec = embed_text_with_retry(gemini, text_chunk)
             point = PointStruct(
                 id=str(uuid.uuid4()),

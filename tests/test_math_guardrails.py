@@ -7,9 +7,10 @@ Tests:
 3. Cohere reranker cross-encoder score sorting and truncation logic.
 """
 
-import sys
 import os
+import sys
 from unittest.mock import MagicMock
+
 import pytest
 from pydantic import ValidationError
 
@@ -17,20 +18,19 @@ from pydantic import ValidationError
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from api import (
-    calculate_deterministic_statistics,
     STANDARD_MUSCLE_GROUPS,
-    WorkoutSetPayload,
-    RecommendationSummary,
-    SingleRecommendation,
-    RecoveryItem,
+    ChatRequest,
+    ChatResponse,
     NextExerciseItem,
     NextWorkout,
     RecommendationResponse,
-    ChatRequest,
-    ChatResponse,
+    RecommendationSummary,
+    RecoveryItem,
+    SingleRecommendation,
+    WorkoutSetPayload,
+    calculate_deterministic_statistics,
 )
 from retrieve import rerank_chunks
-
 
 # ============================================================================
 # 1. Deterministic Volume / Tonnage & Muscle Group Guardrails

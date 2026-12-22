@@ -26,12 +26,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest ruff mypy
 
-      - name: Lint with Ruff (core checks)
-        run: |
-          python -m ruff check api.py fitness_math.py generate.py ingest.py ingest_fitness_docs.py nutrition_router.py payment_router.py retrieve.py tests/ --select F,E9
+      - name: Lint with Ruff
+        run: python -m ruff check .
 
-      - name: Type-check core modules with Mypy
-        run: python -m mypy fitness_math.py generate.py retrieve.py --ignore-missing-imports
+      - name: Type-check backend modules with Mypy
+        run: python -m mypy fitness_math.py generate.py retrieve.py api.py payment_router.py nutrition_router.py ingest.py --ignore-missing-imports
 
       - name: Run Unit & Guardrail Tests
         run: python -m pytest -v

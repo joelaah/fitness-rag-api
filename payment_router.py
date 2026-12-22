@@ -24,8 +24,6 @@ from __future__ import annotations
 
 import base64
 import copy
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import hmac
 import json
@@ -33,8 +31,10 @@ import logging
 import os
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
 import uuid
+from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -43,24 +43,35 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 load_dotenv()
 
 # Optional cryptographic & third-party libraries with clean fallbacks
+AESGCM: Any = None
+HKDF: Any = None
+hashes: Any = None
 try:
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-except ImportError:
-    AESGCM = None
-    HKDF = None
-    hashes = None
+    from cryptography.hazmat.primitives import hashes as _hashes
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF as _HKDF
 
-try:
-    import razorpay
+    AESGCM = _AESGCM
+    HKDF = _HKDF
+    hashes = _hashes
 except ImportError:
-    razorpay = None
+    pass
 
+razorpay: Any = None
 try:
-    import supabase
+    import razorpay as _razorpay
+
+    razorpay = _razorpay
 except ImportError:
-    supabase = None
+    pass
+
+supabase: Any = None
+try:
+    import supabase as _supabase
+
+    supabase = _supabase
+except ImportError:
+    pass
 
 # ---------------------------------------------------------------------------
 # Setup & Logging
@@ -189,7 +200,7 @@ def resolve_caller_id(authorization: Optional[str] = Header(None)) -> str:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Authentication failed",
-            )
+            ) from e
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -273,16 +284,16 @@ def get_payment_encryption_key() -> bytes:
         b64_decoded = base64.b64decode(raw_val)
         if len(b64_decoded) == 32:
             return b64_decoded
-    except Exception:
-        pass
+    except (ValueError, TypeError) as exc:
+        log.debug("PAYMENT_METADATA_ENCRYPTION_KEY is not valid base64: %s", exc)
 
     # 2. Hex 64 chars
     try:
         hex_decoded = bytes.fromhex(raw_val)
         if len(hex_decoded) == 32:
             return hex_decoded
-    except Exception:
-        pass
+    except ValueError as exc:
+        log.debug("PAYMENT_METADATA_ENCRYPTION_KEY is not valid hex: %s", exc)
 
     # 3. Exact 32 bytes UTF-8
     raw_bytes = raw_val.encode("utf-8")
@@ -349,8 +360,8 @@ def decrypt_payment_metadata(encrypted_b64: str, key: Optional[bytes] = None) ->
             ct = base64.b64decode(doc["ciphertext"])
             mac = base64.b64decode(doc.get("mac", ""))
             return json.loads(aesgcm.decrypt(nonce, ct + mac, None).decode("utf-8"))
-        except Exception:
-            pass
+        except (KeyError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            log.debug("Metadata plaintext JSON envelope decode failed; trying fallback: %s", exc)
 
     raw_bytes = base64.b64decode(trimmed)
 
@@ -363,8 +374,8 @@ def decrypt_payment_metadata(encrypted_b64: str, key: Optional[bytes] = None) ->
                 ct = base64.b64decode(doc["ciphertext"])
                 mac = base64.b64decode(doc.get("mac", ""))
                 return json.loads(aesgcm.decrypt(nonce, ct + mac, None).decode("utf-8"))
-        except Exception:
-            pass
+        except (KeyError, ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            log.debug("Metadata base64 JSON envelope decode failed; trying binary layout: %s", exc)
 
     # Case C: Packed binary: nonce (12 bytes) + ciphertext + tag (16 bytes)
     if len(raw_bytes) < 28:
@@ -470,7 +481,7 @@ def compute_payment_signature(order_id: str, payment_id: str, secret: Optional[s
     """Computes HMAC-SHA256 signature for client checkout verification."""
     if secret is None:
         secret = os.getenv("RAZORPAY_KEY_SECRET", DEFAULT_RAZORPAY_KEY_SECRET)
-    message = f"{order_id}|{payment_id}".encode("utf-8")
+    message = f"{order_id}|{payment_id}".encode()
     return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
@@ -728,7 +739,11 @@ class PaymentStore:
                     matching.append(copy.deepcopy(tx))
                     continue
                 # Match via registered trainer profile
-                linked_tp = self._trainer_profiles.get(tx_trainer_id)
+                linked_tp = (
+                    self._trainer_profiles.get(str(tx_trainer_id))
+                    if tx_trainer_id is not None
+                    else None
+                )
                 if linked_tp and linked_tp.get("user_id") == user_id:
                     matching.append(copy.deepcopy(tx))
                     continue
@@ -803,15 +818,14 @@ def create_payment_order(
                         detail="Idempotency key collision across different users.",
                     )
 
+                existing_fee = existing.get("platform_fee_amount")
+                if existing_fee is None:
+                    existing_fee = existing.get("platform_fee", 0.0)
                 return {
                     "transaction_id": existing["id"],
                     "order_id": existing.get("order_id") or existing.get("razorpay_order_id"),
                     "amount": float(existing["amount"]),
-                    "platform_fee_amount": float(
-                        existing.get("platform_fee_amount")
-                        if existing.get("platform_fee_amount") is not None
-                        else existing.get("platform_fee", 0.0)
-                    ),
+                    "platform_fee_amount": float(existing_fee),
                     "trainer_amount": float(existing["trainer_amount"]),
                     "replayed": True,
                 }
@@ -822,7 +836,7 @@ def create_payment_order(
             tx_id = str(uuid.uuid4())
 
             # 3. Razorpay Split Order Creation (or sandbox mock)
-            order_id, rzp_response = create_razorpay_split_order(
+            order_id, _rzp_response = create_razorpay_split_order(
                 amount=amt,
                 trainer_amount=trainer_amt,
                 platform_fee=fee,
@@ -869,15 +883,14 @@ def create_payment_order(
 
             saved, is_replayed = payment_store.insert_transaction(tx_record)
 
+            saved_fee = saved.get("platform_fee_amount")
+            if saved_fee is None:
+                saved_fee = saved.get("platform_fee", 0.0)
             return {
                 "transaction_id": saved["id"],
                 "order_id": saved.get("order_id") or saved.get("razorpay_order_id"),
                 "amount": float(saved["amount"]),
-                "platform_fee_amount": float(
-                    saved.get("platform_fee_amount")
-                    if saved.get("platform_fee_amount") is not None
-                    else saved.get("platform_fee", 0.0)
-                ),
+                "platform_fee_amount": float(saved_fee),
                 "trainer_amount": float(saved["trainer_amount"]),
                 "replayed": is_replayed,
             }
@@ -957,11 +970,11 @@ async def process_razorpay_webhook(
 
     try:
         payload = json.loads(raw_body.decode("utf-8"))
-    except Exception:
+    except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid JSON payload",
-        )
+        ) from exc
 
     event = payload.get("event")
     payment_entity = payload.get("payload", {}).get("payment", {}).get("entity", {})

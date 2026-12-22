@@ -21,9 +21,9 @@ Required environment variables (see .env.example):
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import uuid
-import logging
 from typing import Optional, Sequence
 
 from dotenv import load_dotenv
@@ -98,6 +98,7 @@ def init_async_qdrant_client() -> AsyncQdrantClient:
 
 from qdrant_client.models import PayloadSchemaType
 
+
 def ensure_collection(qdrant: QdrantClient) -> None:
     """
     Create the target collection if it doesn't already exist.
@@ -157,7 +158,10 @@ def embed_texts(
                 output_dimensionality=EMBEDDING_DIMS,
             ),
         )
-        vectors.append(result.embeddings[0].values)
+        embeddings = result.embeddings or []
+        if not embeddings or embeddings[0].values is None:
+            raise ValueError("Gemini embed_content returned empty embeddings")
+        vectors.append(list(embeddings[0].values))
     return vectors
 
 
@@ -181,7 +185,10 @@ async def _embed_single_async(
                 output_dimensionality=EMBEDDING_DIMS,
             ),
         )
-        return result.embeddings[0].values
+        embeddings = result.embeddings or []
+        if not embeddings or embeddings[0].values is None:
+            raise ValueError("Gemini async embed_content returned empty embeddings")
+        return list(embeddings[0].values)
 
 
 async def embed_texts_async(
@@ -263,7 +270,7 @@ async def ingest_texts_async(
                     "category": category,
                 },
             )
-            for text, vector in zip(texts, vectors)
+            for text, vector in zip(texts, vectors, strict=True)
         ]
 
         # Step 3: Batch upsert to minimise network requests

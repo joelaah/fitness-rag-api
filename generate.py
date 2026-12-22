@@ -11,11 +11,43 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Optional, Any
+from typing import Any, Optional
 
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
+
+# Non-retryable client/auth errors that should fail fast instead of burning fallback models.
+_NON_RETRYABLE_STATUS_CODES = {400, 401, 403}
+_NON_RETRYABLE_MARKERS = (
+    "permission_denied",
+    "permission denied",
+    "unauthenticated",
+    "unauthorized",
+    "invalid api key",
+    "api_key_invalid",
+    "api key not valid",
+    "invalid_argument",
+    "invalid argument",
+    "forbidden",
+)
+
+
+def _is_non_retryable_client_error(exc: Exception) -> bool:
+    """Return True for auth/config/bad-request errors that fallback models will not fix."""
+    if isinstance(exc, (ValueError, TypeError)):
+        return True
+    status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if isinstance(status_code, int) and status_code in _NON_RETRYABLE_STATUS_CODES:
+        return True
+    msg = str(exc).lower()
+    if any(marker in msg for marker in _NON_RETRYABLE_MARKERS):
+        return True
+    # Check HTTP status codes embedded in SDK error strings (e.g. "401 Unauthorized", "HTTP 403")
+    for code in ("400", "401", "403"):
+        if f" {code} " in f" {msg} " or msg.startswith(f"{code}:") or msg.startswith(f"{code} "):
+            return True
+    return False
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -189,6 +221,13 @@ def generate_answer(
                     config=types.GenerateContentConfig(**config_kwargs),
                 )
             except Exception as exc:
+                if _is_non_retryable_client_error(exc):
+                    log.error(
+                        "Non-retryable client/auth error on %s; failing fast: %s",
+                        target_model,
+                        exc,
+                    )
+                    raise
                 if "response_schema" in config_kwargs:
                     log.warning(
                         "Generation with response_schema failed on %s: %s. Retrying with response_mime_type only...",
@@ -209,6 +248,13 @@ def generate_answer(
             log.info("Generation complete (%d chars).", len(answer))
             return answer
         except Exception as exc:
+            if _is_non_retryable_client_error(exc):
+                log.error(
+                    "Non-retryable client/auth error on %s; aborting fallback cascade: %s",
+                    target_model,
+                    exc,
+                )
+                raise
             last_exc = exc
             log.warning("Generation attempt failed with %s: %s", target_model, exc)
 

@@ -26,16 +26,17 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+import supabase
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, AliasChoices, ConfigDict, field_validator
-import supabase
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+
+from generate import generate_answer
 
 # Import existing RAG functions WITHOUT MODIFICATION
-from retrieve import retrieve, init_qdrant_client
-from generate import generate_answer
+from retrieve import init_qdrant_client, retrieve
 
 # ---------------------------------------------------------------------------
 # Setup & Config
@@ -73,12 +74,12 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 # Payment Router Integration (Milestone 2)
 # ---------------------------------------------------------------------------
-from payment_router import router as payment_router
-from nutrition_router import router as nutrition_router
 from fitness_math import (
-    volume_balance_score,
     progressive_overload,
+    volume_balance_score,
 )
+from nutrition_router import router as nutrition_router
+from payment_router import router as payment_router
 
 app.include_router(payment_router)
 app.include_router(nutrition_router)
@@ -278,8 +279,8 @@ class RecommendationSummary(BaseModel):
             if val is not None:
                 try:
                     res[str(k)] = float(val)
-                except (ValueError, TypeError):
-                    pass
+                except (ValueError, TypeError) as conv_err:
+                    log.debug("Ignoring non-numeric metric value %r=%r: %s", k, val, conv_err)
         return res
 
     @field_validator("most_trained_muscle_groups", "recently_untrained_muscle_groups", mode="before")
@@ -572,7 +573,7 @@ def get_current_user_id(authorization: Optional[str] = Header(None)) -> str:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=f"Authentication failed: {e}",
-            )
+            ) from e
 
     # Fail closed if Supabase auth is unavailable and dev bypass is disabled
     raise HTTPException(
@@ -686,8 +687,8 @@ def calculate_deterministic_statistics(sessions: List[Dict[str, Any]]) -> Dict[s
             try:
                 dt = datetime.fromisoformat(start_str.replace("Z", "+00:00"))
                 session_dates.append(dt)
-            except Exception:
-                pass
+            except (ValueError, TypeError) as exc:
+                log.debug("Skipping unparseable session started_at=%r: %s", start_str, exc)
 
         muscles_in_this_session = set()
         exercises = s.get("exercises", []) or s.get("workout_exercises", [])
@@ -1030,13 +1031,14 @@ def get_recommendations(
                 .execute()
             )
             if cached_res.data:
-                cached_rec = cached_res.data[0]
-                rec_json = cached_rec.get("recommendation_json", {})
+                cached_rec: Any = cached_res.data[0]
+                rec_json: Any = cached_rec.get("recommendation_json", {}) if isinstance(cached_rec, dict) else {}
                 if rec_json:
                     if isinstance(rec_json, str):
                         try:
                             rec_json = json.loads(rec_json)
-                        except Exception:
+                        except json.JSONDecodeError as dec_err:
+                            log.debug("Cached recommendation JSON decode failed: %s", dec_err)
                             rec_json = {}
                     if isinstance(rec_json, dict) and rec_json:
                         rec_json["cached"] = True
@@ -1064,7 +1066,7 @@ def get_recommendations(
                 .execute()
             )
             if res.data:
-                sessions = res.data
+                sessions = [row for row in res.data if isinstance(row, dict)]
         except Exception as e:
             log.warning("Supabase session fetch notice: %s", e)
 
@@ -1099,12 +1101,12 @@ def get_recommendations(
                 .execute()
             )
             if nut_res.data:
-                logs = nut_res.data
+                logs: list[dict[str, Any]] = [row for row in nut_res.data if isinstance(row, dict)]
                 nutrition_today["logged_meals"] = len(logs)
-                nutrition_today["total_calories"] = round(sum(float(l.get("total_calories") or 0.0) for l in logs), 1)
-                nutrition_today["total_protein_g"] = round(sum(float(l.get("total_protein_g") or 0.0) for l in logs), 1)
-                nutrition_today["total_carbs_g"] = round(sum(float(l.get("total_carbs_g") or 0.0) for l in logs), 1)
-                nutrition_today["total_fat_g"] = round(sum(float(l.get("total_fat_g") or 0.0) for l in logs), 1)
+                nutrition_today["total_calories"] = round(sum(float(item.get("total_calories") or 0.0) for item in logs), 1)
+                nutrition_today["total_protein_g"] = round(sum(float(item.get("total_protein_g") or 0.0) for item in logs), 1)
+                nutrition_today["total_carbs_g"] = round(sum(float(item.get("total_carbs_g") or 0.0) for item in logs), 1)
+                nutrition_today["total_fat_g"] = round(sum(float(item.get("total_fat_g") or 0.0) for item in logs), 1)
 
             prof_res = (
                 sb_admin.table("profiles")
@@ -1113,8 +1115,8 @@ def get_recommendations(
                 .limit(1)
                 .execute()
             )
-            if prof_res.data:
-                p = prof_res.data[0]
+            if prof_res.data and isinstance(prof_res.data[0], dict):
+                p: dict[str, Any] = prof_res.data[0]
                 if p.get("target_calories"):
                     nutrition_today["target_calories"] = int(p["target_calories"])
                 if p.get("target_protein_g"):

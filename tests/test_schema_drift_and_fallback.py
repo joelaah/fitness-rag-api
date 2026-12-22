@@ -4,23 +4,24 @@ Unit & Integration Tests for Schema Drift Resilience, Response Validation, and D
 """
 
 import json
-import unittest
-from unittest.mock import MagicMock, patch
 import os
 import sys
+import unittest
+from unittest.mock import MagicMock, patch
 
 # Ensure project root is in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from fastapi.testclient import TestClient
+
 from api import (
-    app,
-    RecommendationSummary,
-    SingleRecommendation,
-    RecoveryItem,
-    NextWorkout,
     LLMRecommendationOutput,
+    NextWorkout,
+    RecommendationSummary,
+    RecoveryItem,
+    SingleRecommendation,
     _generate_with_retry_and_fallback,
+    app,
 )
 from generate import generate_answer
 

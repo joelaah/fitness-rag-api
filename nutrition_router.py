@@ -28,26 +28,33 @@ import os
 import re
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
-import uuid
 
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile, status
-from pydantic import BaseModel, Field
 from PIL import Image
+from pydantic import BaseModel, Field
 
+genai: Any = None
+types: Any = None
 try:
-    from google import genai
-    from google.genai import types
-except ImportError:
-    genai = None
-    types = None
+    from google import genai as _genai
+    from google.genai import types as _types
 
-try:
-    import supabase
+    genai = _genai
+    types = _types
 except ImportError:
-    supabase = None
+    pass
+
+supabase: Any = None
+try:
+    import supabase as _supabase
+
+    supabase = _supabase
+except ImportError:
+    pass
 
 load_dotenv()
 
@@ -168,7 +175,7 @@ def get_nutrition_user_id(
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=f"Authentication failed: {e}",
-            )
+            ) from e
     return "00000000-0000-0000-0000-000000000001"
 
 def rate_limit_nutrition_user(
@@ -380,7 +387,7 @@ def analyze_food_image_bytes(image_bytes: bytes, mime_type: str = "image/jpeg", 
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid or corrupted image file: {e}",
-        )
+        ) from e
 
     # Step 2: Attempt Gemini Multimodal Vision API
     gemini_client = None
@@ -416,9 +423,10 @@ def analyze_food_image_bytes(image_bytes: bytes, mime_type: str = "image/jpeg", 
                     response_mime_type="application/json",
                     temperature=0.1,
                 )
+                contents: list[Any] = [image_part, prompt]
                 response = gemini_client.models.generate_content(
                     model=model_name,
-                    contents=[image_part, prompt],
+                    contents=contents,
                     config=cfg,
                 )
                 if response and response.text:
@@ -528,7 +536,7 @@ async def analyze_food_image(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Failed to read uploaded file: {e}",
-        )
+        ) from e
 
     if not contents or len(contents) == 0:
         raise HTTPException(
@@ -618,10 +626,14 @@ def get_today_nutrition(
             p_res = client.table("profiles").select("target_calories, target_protein_g, target_carbs_g, target_fat_g").eq("id", db_user_id).limit(1).execute()
             if p_res.data:
                 p = p_res.data[0]
-                if p.get("target_calories"): target_cal = int(p["target_calories"])
-                if p.get("target_protein_g"): target_p = int(p["target_protein_g"])
-                if p.get("target_carbs_g"): target_c = int(p["target_carbs_g"])
-                if p.get("target_fat_g"): target_f = int(p["target_fat_g"])
+                if p.get("target_calories"):
+                    target_cal = int(p["target_calories"])
+                if p.get("target_protein_g"):
+                    target_p = int(p["target_protein_g"])
+                if p.get("target_carbs_g"):
+                    target_c = int(p["target_carbs_g"])
+                if p.get("target_fat_g"):
+                    target_f = int(p["target_fat_g"])
 
             # Query today's logs
             l_res = client.table("nutrition_logs").select("*").eq("user_id", db_user_id).gte("logged_at", today_start).order("logged_at", desc=False).execute()

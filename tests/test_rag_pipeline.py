@@ -3,15 +3,15 @@ Unit Tests for RAG Generation, Multi-turn History, and Model Fallbacks
 ======================================================================
 """
 
-import unittest
-from unittest.mock import MagicMock, patch
 import os
 import sys
+import unittest
+from unittest.mock import MagicMock, patch
 
 # Ensure D:\Rag is in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from generate import generate_answer, FALLBACK_MODELS, GENERATION_MODEL
+from generate import FALLBACK_MODELS, GENERATION_MODEL, generate_answer
 from retrieve import retrieve
 
 
@@ -117,6 +117,50 @@ class TestRagGeneration(unittest.TestCase):
 
         self.assertEqual(result, "Fallback success")
         self.assertEqual(mock_client.models.generate_content.call_count, 2)
+
+    @patch("generate.init_gemini_client")
+    def test_fail_fast_on_auth_errors_without_fallback_cascade(self, mock_init_client):
+        """Auth/config errors (401/403/invalid key) must fail fast without retrying models."""
+        for err in (
+            RuntimeError("401 Unauthorized: API_KEY_INVALID"),
+            RuntimeError("403 PermissionDenied: caller lacks permission"),
+        ):
+            mock_client = MagicMock()
+            mock_client.models.generate_content.side_effect = err
+
+            with self.assertRaises(RuntimeError):
+                generate_answer(
+                    query="Test query",
+                    context="Test context",
+                    gemini=mock_client,
+                    response_mime_type="application/json",
+                    response_schema={"type": "object"},
+                )
+
+            self.assertEqual(mock_client.models.generate_content.call_count, 1)
+
+    @patch("generate.init_gemini_client")
+    def test_schema_validation_retry_on_transient_or_schema_failure(self, mock_init_client):
+        """Schema failures still retry schema-free before falling back to next model."""
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.text = '{"ok": true}'
+        mock_client.models.generate_content.side_effect = [
+            RuntimeError("500 Internal schema compilation error"),
+            mock_response,
+        ]
+
+        result = generate_answer(
+            query="Test query",
+            context="Test context",
+            gemini=mock_client,
+            response_mime_type="application/json",
+            response_schema={"type": "object"},
+        )
+
+        self.assertEqual(result, '{"ok": true}')
+        self.assertEqual(mock_client.models.generate_content.call_count, 2)
+
 
 
 class TestRetrieveMetadata(unittest.TestCase):

@@ -12,15 +12,16 @@ Tests:
 
 import io
 import json
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
+
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from api import app
 from nutrition_router import (
-    calculate_atwater_energy,
-    apply_atwater_guardrails,
     NutritionRateLimiter,
+    apply_atwater_guardrails,
+    calculate_atwater_energy,
 )
 
 client = TestClient(app)

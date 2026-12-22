@@ -17,14 +17,14 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Optional, Any
+from typing import Any, Optional
 
 import cohere
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from qdrant_client import QdrantClient
-from qdrant_client.models import Filter, FieldCondition, MatchValue
+from qdrant_client.models import FieldCondition, Filter, MatchValue
 
 # Load environment variables
 load_dotenv()

@@ -42,7 +42,6 @@ from fitness_math import (
 )
 from nutrition_router import apply_atwater_guardrails, calculate_atwater_energy
 
-
 # ---------------------------------------------------------------------------
 # 1. Non-finite helper, BMR / TDEE & auto_macros clamping
 # ---------------------------------------------------------------------------
