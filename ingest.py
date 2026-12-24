@@ -32,6 +32,7 @@ from google.genai import types
 from qdrant_client import AsyncQdrantClient, QdrantClient
 from qdrant_client.models import (
     Distance,
+    PayloadSchemaType,
     PointStruct,
     VectorParams,
 )
@@ -94,9 +95,6 @@ def init_async_qdrant_client() -> AsyncQdrantClient:
 # ---------------------------------------------------------------------------
 # 2.  Create / ensure collection exists
 # ---------------------------------------------------------------------------
-
-
-from qdrant_client.models import PayloadSchemaType
 
 
 def ensure_collection(qdrant: QdrantClient) -> None:

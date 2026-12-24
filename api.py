@@ -32,8 +32,21 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from auth import (
+    extract_bearer_token,
+    extract_client_ip,
+    is_dev_auth_enabled,
+    validate_supabase_token,
+)
+from fitness_math import (
+    progressive_overload,
+    volume_balance_score,
+)
 from generate import generate_answer
+from nutrition_router import router as nutrition_router
+from payment_router import router as payment_router
 
 # Import existing RAG functions WITHOUT MODIFICATION
 from retrieve import init_qdrant_client, retrieve
@@ -74,13 +87,6 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 # Payment Router Integration (Milestone 2)
 # ---------------------------------------------------------------------------
-from fitness_math import (
-    progressive_overload,
-    volume_balance_score,
-)
-from nutrition_router import router as nutrition_router
-from payment_router import router as payment_router
-
 app.include_router(payment_router)
 app.include_router(nutrition_router)
 
@@ -144,52 +150,122 @@ class SlidingWindowRateLimiter:
 rate_limiter = SlidingWindowRateLimiter()
 
 
-@app.middleware("http")
-async def security_and_network_safety_middleware(request: Request, call_next):
-    # 1. Payload size guard against oversized body attacks
-    content_length = request.headers.get("content-length")
-    if content_length:
-        try:
-            is_nutrition = request.url.path.startswith("/nutrition/")
-            max_limit = 15 * 1024 * 1024 if is_nutrition else MAX_CONTENT_LENGTH
-            if int(content_length) > max_limit:
-                limit_label = "15MB" if is_nutrition else "512KB"
-                return JSONResponse(
+class SecurityAndNetworkSafetyMiddleware:
+    """Pure ASGI middleware enforcing body size caps, proxy-aware rate limits, and security headers."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope, receive)
+        is_nutrition = request.url.path.startswith("/nutrition/")
+        max_limit = 15 * 1024 * 1024 if is_nutrition else MAX_CONTENT_LENGTH
+        limit_label = "15MB" if is_nutrition else "512KB"
+
+        # 1. Validate Content-Length header if present
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                declared_length = int(content_length.strip())
+            except ValueError:
+                response = JSONResponse(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    content={"detail": "Invalid Content-Length header."},
+                )
+                await response(scope, receive, send)
+                return
+            if declared_length < 0:
+                response = JSONResponse(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    content={"detail": "Invalid Content-Length header."},
+                )
+                await response(scope, receive, send)
+                return
+            if declared_length > max_limit:
+                response = JSONResponse(
                     status_code=413,
                     content={"detail": f"Payload too large. Maximum allowed size is {limit_label}."},
                 )
-        except ValueError:
-            pass
+                await response(scope, receive, send)
+                return
 
-    # 2. Global per-IP rate limit: max 60 requests per 60 seconds across all endpoints
-    client_ip = (
-        request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-        or (request.client.host if request.client else "unknown")
-    )
-    allowed, retry_after = rate_limiter.is_allowed(
-        key=f"global:{client_ip}",
-        max_requests=60,
-        window_seconds=60,
-    )
-    if not allowed:
-        log.warning("[RATE LIMIT] Global IP limit reached for %s (retry_after=%ds)", client_ip, retry_after)
-        return JSONResponse(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            content={"detail": f"Too many requests. Please wait {retry_after} seconds."},
-            headers={"Retry-After": str(retry_after)},
+        # 2. Global per-IP rate limit (trusted-proxy aware)
+        client_ip = extract_client_ip(request)
+        allowed, retry_after = rate_limiter.is_allowed(
+            key=f"global:{client_ip}",
+            max_requests=60,
+            window_seconds=60,
         )
+        if not allowed:
+            log.warning("[RATE LIMIT] Global IP limit reached for %s (retry_after=%ds)", client_ip, retry_after)
+            response = JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={"detail": f"Too many requests. Please wait {retry_after} seconds."},
+                headers={"Retry-After": str(retry_after)},
+            )
+            await response(scope, receive, send)
+            return
 
-    # 3. Process request
-    response = await call_next(request)
+        # 3. Enforce max body size on streamed/chunked bodies before forwarding
+        replay_receive: Receive = receive
+        if request.method in ("POST", "PUT", "PATCH"):
+            total_read = 0
+            chunks: list[bytes] = []
+            while True:
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    return
+                body_chunk = message.get("body", b"")
+                total_read += len(body_chunk)
+                if total_read > max_limit:
+                    response = JSONResponse(
+                        status_code=413,
+                        content={"detail": f"Payload too large. Maximum allowed size is {limit_label}."},
+                    )
+                    await response(scope, receive, send)
+                    return
+                if body_chunk:
+                    chunks.append(body_chunk)
+                if not message.get("more_body", False):
+                    break
+            body_bytes = b"".join(chunks)
+            body_sent = False
 
-    # 4. Apply HTTP security headers
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "1; mode=block"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+            async def _replay() -> Message:
+                nonlocal body_sent
+                if not body_sent:
+                    body_sent = True
+                    return {"type": "http.request", "body": body_bytes, "more_body": False}
+                return {"type": "http.request", "body": b"", "more_body": False}
 
-    return response
+            replay_receive = _replay
+
+        # 4. Inject HTTP security headers on response start
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                raw_headers = list(message.get("headers", []))
+                extra = [
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"DENY"),
+                    (b"x-xss-protection", b"1; mode=block"),
+                    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                    (b"strict-transport-security", b"max-age=31536000; includeSubDomains"),
+                ]
+                existing_keys = {k.lower() for k, _ in raw_headers}
+                for k, v in extra:
+                    if k not in existing_keys:
+                        raw_headers.append((k, v))
+                message["headers"] = raw_headers
+            await send(message)
+
+        await self.app(scope, replay_receive, send_with_headers)
+
+
+app.add_middleware(SecurityAndNetworkSafetyMiddleware)
 
 # ---------------------------------------------------------------------------
 # Data Models
@@ -516,11 +592,7 @@ def get_supabase_admin() -> Optional[supabase.Client]:
 
 def _is_dev_auth_enabled() -> bool:
     """Only allow local/test bypass tokens outside production."""
-    if os.getenv("RENDER") or os.getenv("APP_ENV", "").strip().lower() == "production":
-        return False
-    if os.getenv("ALLOW_DEV_TOKENS", "").strip().lower() in ("1", "true", "yes"):
-        return True
-    return os.getenv("APP_ENV", "").strip().lower() in ("test", "testing", "dev", "development", "local")
+    return is_dev_auth_enabled()
 
 
 def get_current_user_id(authorization: Optional[str] = Header(None)) -> str:
@@ -540,12 +612,7 @@ def get_current_user_id(authorization: Optional[str] = Header(None)) -> str:
             detail="Missing Authorization header with Bearer token",
         )
 
-    token = authorization.replace("Bearer ", "").strip()
-    if not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid Bearer token format",
-        )
+    token = extract_bearer_token(authorization)
 
     # 1. Local dev and automated test tokens (disabled in production)
     if _is_dev_auth_enabled() and (token == "test-token" or token.startswith("dev-user-")):
@@ -556,24 +623,9 @@ def get_current_user_id(authorization: Optional[str] = Header(None)) -> str:
     # 2. Validate with Supabase Auth if Supabase is configured
     client = get_supabase_admin()
     if client:
-        try:
-            user_response = client.auth.get_user(token)
-            if user_response and user_response.user:
-                user_id = user_response.user.id
-                log.info("[API] authenticated user: %s (via Supabase Auth)", user_id)
-                return user_id
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired Supabase authentication token",
-            )
-        except HTTPException:
-            raise
-        except Exception as e:
-            log.warning("Supabase token validation error: %s", e)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Authentication failed: {e}",
-            ) from e
+        user_id = validate_supabase_token(client, token, log)
+        log.info("[API] authenticated user: %s (via Supabase Auth)", user_id)
+        return user_id
 
     # Fail closed if Supabase auth is unavailable and dev bypass is disabled
     raise HTTPException(
@@ -751,7 +803,7 @@ def calculate_deterministic_statistics(sessions: List[Dict[str, Any]]) -> Dict[s
     # Calculate progressive overload if at least 2 sessions are present
     overload_summary = ""
     if len(sessions) >= 2:
-        def _get_vol(s):
+        def _get_vol(s: Dict[str, Any]) -> float:
             vol = 0.0
             for ex in (s.get("exercises", []) or s.get("workout_exercises", [])):
                 for st in (ex.get("sets", []) or ex.get("workout_sets", [])):
@@ -951,7 +1003,7 @@ def _build_fallback_recommendations(stats: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 @app.get("/", tags=["System"])
-def root():
+def root() -> Dict[str, str]:
     """Root endpoint providing quick service info and Swagger documentation link."""
     return {
         "service": "Fitness RAG API",
@@ -964,7 +1016,7 @@ def root():
 _qdrant_client: Optional[Any] = None
 
 
-def get_qdrant_client():
+def get_qdrant_client() -> Optional[Any]:
     """Lazily initialize or return cached QdrantClient instance."""
     global _qdrant_client
     if _qdrant_client is None:
@@ -977,7 +1029,7 @@ def get_qdrant_client():
 
 
 @app.api_route("/health", methods=["GET", "HEAD"], tags=["System"])
-def health_check():
+def health_check() -> Dict[str, Any]:
     """Health check endpoint to verify API and connected components (pings Qdrant to prevent cloud suspension)."""
     global _qdrant_client
     qdrant_ok = False
@@ -1003,7 +1055,7 @@ def health_check():
 def get_recommendations(
     request: RecommendRequest,
     user_id: str = Depends(rate_limit_recommend),
-):
+) -> Dict[str, Any]:
     """
     Generates personalized workout recommendations based on verified user's workout history.
     1. Authenticates user (derived strictly from token, not client body).
@@ -1325,7 +1377,7 @@ If asked about severe pain or medical conditions, advise consulting a physical t
 def chat_with_coach(
     request: ChatRequest,
     user_id: str = Depends(rate_limit_chat),
-):
+) -> ChatResponse:
     """
     Conversational RAG endpoint:
     1. Enforces endpoint rate limiting (max 20 req/min).

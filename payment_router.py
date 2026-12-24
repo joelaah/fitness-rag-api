@@ -29,6 +29,7 @@ import hmac
 import json
 import logging
 import os
+import secrets
 import threading
 import time
 import uuid
@@ -38,6 +39,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+
+from auth import (
+    extract_bearer_token,
+    is_dev_auth_enabled,
+    is_dev_payment_fallback_allowed,
+    validate_supabase_token,
+)
 
 # Load environment configuration
 load_dotenv()
@@ -55,7 +63,9 @@ try:
     HKDF = _HKDF
     hashes = _hashes
 except ImportError:
-    pass
+    AESGCM = None
+    HKDF = None
+    hashes = None
 
 razorpay: Any = None
 try:
@@ -63,7 +73,7 @@ try:
 
     razorpay = _razorpay
 except ImportError:
-    pass
+    razorpay = None
 
 supabase: Any = None
 try:
@@ -71,7 +81,7 @@ try:
 
     supabase = _supabase
 except ImportError:
-    pass
+    supabase = None
 
 # ---------------------------------------------------------------------------
 # Setup & Logging
@@ -85,24 +95,18 @@ router = APIRouter(prefix="/payments", tags=["Payments"])
 # ---------------------------------------------------------------------------
 DEFAULT_PLATFORM_FEE_PCT = Decimal("10.00")
 DEFAULT_CURRENCY = "INR"
-DEFAULT_RAZORPAY_KEY_ID = "rzp_test_mock_key_12345"
-DEFAULT_RAZORPAY_KEY_SECRET = "rzp_test_secret_998877665544"
-DEFAULT_WEBHOOK_SECRET = "whsec_test_secret_11223344"
+# Ephemeral dev/test-only defaults (never used outside explicit local/test mode)
+DEFAULT_RAZORPAY_KEY_ID = f"rzp_test_{secrets.token_hex(6)}"
+DEFAULT_RAZORPAY_KEY_SECRET = secrets.token_urlsafe(24)
+DEFAULT_WEBHOOK_SECRET = secrets.token_urlsafe(24)
 
-# Deterministic 32-byte default key for local/offline testing
-DEFAULT_METADATA_ENCRYPTION_KEY = hashlib.sha256(b"PulseFit-Payment-Default-Dev-Key-2026").digest()
+# Ephemeral 32-byte key for local/offline testing
+DEFAULT_METADATA_ENCRYPTION_KEY = secrets.token_bytes(32)
 
 
 def _is_dev_payment_fallback_allowed() -> bool:
     """Allow mock/dev payment secrets only in explicit local/test mode."""
-    env_val = (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "").strip().lower()
-    if env_val == "production":
-        return False
-    if env_val in {"dev", "development", "local", "test", "testing"}:
-        return True
-    if os.getenv("RENDER"):
-        return False
-    return bool(os.getenv("PYTEST_CURRENT_TEST"))
+    return is_dev_payment_fallback_allowed()
 
 
 def _resolve_payment_secret(env_var: str, dev_default: str) -> str:
@@ -166,31 +170,16 @@ def get_supabase_admin() -> Optional[Any]:
 # ---------------------------------------------------------------------------
 def _is_dev_auth_enabled() -> bool:
     """Only allow local/test bypass tokens outside production."""
-    if os.getenv("RENDER") or os.getenv("APP_ENV", "").strip().lower() == "production":
-        return False
-    if os.getenv("ALLOW_DEV_TOKENS", "").strip().lower() in ("1", "true", "yes"):
-        return True
-    return os.getenv("APP_ENV", "").strip().lower() in ("test", "testing", "dev", "development", "local")
+    return is_dev_auth_enabled()
 
 
 def resolve_caller_id(authorization: Optional[str] = Header(None)) -> str:
     """
     Extracts and validates the authenticated user ID from Bearer token.
-    In production (RENDER / APP_ENV=production), only verified Supabase JWTs are accepted.
-    Dev/test tokens require ALLOW_DEV_TOKENS=true or APP_ENV in (test, dev, development, local).
+    In production (RENDER / APP_ENV=production / ENVIRONMENT=production), only verified Supabase JWTs are accepted.
+    Dev/test tokens require ALLOW_DEV_TOKENS=true or APP_ENV/ENVIRONMENT in (test, dev, development, local).
     """
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Unauthorized",
-        )
-
-    token = authorization.replace("Bearer ", "").strip()
-    if not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token",
-        )
+    token = extract_bearer_token(authorization)
 
     # 1. Dev & test bypass tokens (strictly disabled in production)
     if _is_dev_auth_enabled():
@@ -201,28 +190,13 @@ def resolve_caller_id(authorization: Optional[str] = Header(None)) -> str:
         try:
             val_uuid = uuid.UUID(token)
             return str(val_uuid)
-        except ValueError:
-            pass
+        except ValueError as exc:
+            log.debug("Token is not a UUID dev token: %s", exc)
 
     # 2. Supabase Auth token validation (fail closed)
     sb = get_supabase_admin()
     if sb:
-        try:
-            resp = sb.auth.get_user(token)
-            if resp and resp.user:
-                return resp.user.id
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired Supabase authentication token",
-            )
-        except HTTPException:
-            raise
-        except Exception as e:
-            log.warning("Supabase token validation error: %s", e)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication failed",
-            ) from e
+        return validate_supabase_token(sb, token, log)
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -240,8 +214,8 @@ def get_platform_fee_percent() -> float:
         val = float(raw)
         if 0.0 <= val <= 100.0:
             return val
-    except (ValueError, TypeError):
-        pass
+    except (ValueError, TypeError) as exc:
+        log.warning("Invalid PLATFORM_FEE_PERCENT=%r; falling back to default %s: %s", raw, DEFAULT_PLATFORM_FEE_PCT, exc)
     return float(DEFAULT_PLATFORM_FEE_PCT)
 
 
@@ -996,7 +970,7 @@ async def process_razorpay_webhook(
 
     try:
         payload = json.loads(raw_body.decode("utf-8"))
-    except Exception as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid JSON payload",

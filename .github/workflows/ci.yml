@@ -30,7 +30,7 @@ jobs:
         run: python -m ruff check .
 
       - name: Type-check backend modules with Mypy
-        run: python -m mypy fitness_math.py generate.py retrieve.py api.py payment_router.py nutrition_router.py ingest.py ingest_fitness_docs.py --ignore-missing-imports
+        run: python -m mypy auth.py fitness_math.py generate.py retrieve.py api.py payment_router.py nutrition_router.py ingest.py ingest_fitness_docs.py --ignore-missing-imports
 
       - name: Run Unit & Guardrail Tests
         run: python -m pytest -v
